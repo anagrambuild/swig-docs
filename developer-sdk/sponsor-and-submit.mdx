@@ -243,6 +243,29 @@ let idp_balance = paymaster.get_idp_balance().await?;
 
 </CodeGroup>
 
+### Select the default paymaster
+
+Read, provision, or switch the organization-wide default paymaster used by
+`getBalance` (`kind: 'api'`) and [Scheduled payment](/developer-sdk/scheduled-payments)
+sponsorship (TypeScript SDK 0.21.0 and later; unavailable in Python and Rust).
+
+<CodeGroup>
+
+```typescript TypeScript
+const currentDefault = await swig.paymaster.getDefault();
+const paymaster = await swig.paymaster.getOrCreate();
+await swig.paymaster.setDefault({ paymasterId: paymaster.id });
+```
+
+</CodeGroup>
+
+`getDefault()` returns `{ paymasterId, address }` or `null` without creating a
+paymaster. `getOrCreate()` returns or provisions `{ id, address, label, created }`
+and sets the initial default when none exists without funding it; creating
+another paymaster later does not replace the default. Selection is
+organization-wide while funding remains network-specific, and `setDefault`
+applies to later unprepared payments rather than already-prepared ones.
+
 ## Flow
 
 ```text
@@ -261,6 +284,7 @@ Prepare with paymaster
 | Sign or sponsor one transaction | `transaction` | Signed base64 transaction in TypeScript/Python; native `VersionedTransaction` in Rust |
 | Sign or sponsor one transaction | `externalId` / `external_id` | Optional string supplied by your application, such as an order ID. The paymaster accepts it as request metadata. |
 | Sponsor | `idempotencyKey` / `idempotency_key` | Stable key for this exact transaction; reuse it for retries |
+| Set default | `paymasterId` | Eligible existing paymaster ID to select as the organization-wide default (TypeScript only). |
 
 Use the API paymaster's returned address as `feePayer` / `fee_payer` during
 preparation. Complete participant approval and embedded signatures, then every
@@ -293,7 +317,8 @@ admitted errors. Reading funding does not spend the sponsorship budget.
 
 | Error | Meaning |
 | :--- | :--- |
-| API paymaster not configured | TypeScript/Python return configured=false; Rust returns GetPaymasterBalanceError::NotConfigured. Create an API paymaster for this network. IdP funding is a separate balance. |
+| API paymaster not configured | TypeScript/Python return configured=false; Rust returns GetPaymasterBalanceError::NotConfigured. Select or provision the organization default and fund it on the requested network. IdP funding is a separate balance. |
+| Paymaster ineligible for default | `setDefault` requires an eligible existing paymaster in your organization. |
 | Insufficient funding or spending limit reached | The paymaster cannot cover this request within its configured limits. Check its balance and limits in the Developer Portal. |
 | Missing signature or incorrect fee payer | The transaction is not ready for this paymaster to sponsor. Prepare with the API paymaster address and complete all other required signatures. |
 | Idempotency conflict or lost response | The outcome of this attempt needs reconciliation. Keep the original transaction and key; resolve the attempt before starting a replacement. |
