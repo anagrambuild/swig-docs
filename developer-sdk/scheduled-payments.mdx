@@ -1,0 +1,194 @@
+---
+title: "Scheduled payment"
+sidebarTitle: "Scheduled payment"
+description: "Create, authorize, and activate one-time or recurring SOL or token payments from a V2 Swig wallet."
+---
+
+## Introduction
+
+Scheduled payments run one-time or recurring transfers from a V2 Solana Swig
+wallet under a per-schedule role and spending limit. Funds stay available in the
+wallet rather than being reserved in advance, and your organization's default
+[Paymaster](/developer-sdk/sponsor-and-submit) sponsors fees and recipient token
+account creation.
+
+Operations use your server-side developer API key and require a selected default
+paymaster before creation. Transfers start only after the wallet owner grants
+the returned role permissions on-chain and you activate the schedule. Supported
+in the TypeScript SDK (0.21.0 and later) for native SOL and plain SPL or
+Token-2022 tokens without extensions; Python and Rust do not include these
+methods.
+
+## SDK examples
+
+Use the server client from [Client setup](/developer-sdk/integration-paths).
+`signSubmitAndFinalize` is an application-owned callback following
+[Signing](/developer-sdk/signers); `approvedSpendingWindowSlots` is an
+application-supplied `bigint` slot window. Amounts and timestamps are illustrative.
+
+### Create a schedule
+
+Register schedule terms with a stable idempotency key to receive the pending
+schedule and exact role actions to grant.
+
+<CodeGroup>
+
+```typescript TypeScript
+const { schedule, requiredRoleActions } =
+  await swig.paymentSchedules.create({
+    idempotencyKey,
+    network: 'mainnet',
+    swigConfigAddress,
+    asset: { kind: 'token', mint: tokenMint }, // or { kind: 'nativeSol' }
+    recipientOwner,
+    amountBaseUnits: 5_000_000n,
+    cadence: 'monthly',
+    spendingWindowSlots: approvedSpendingWindowSlots,
+    firstDueAt: '2027-01-15T12:00:00Z',
+    endAt: '2027-07-15T12:00:00Z',
+  });
+```
+
+</CodeGroup>
+
+Creation returns `schedule` in `pendingAuthorization` status without starting
+transfers. Persist `idempotencyKey` with exact terms: on an uncertain transport
+response, retry manually with the same key and identical terms rather than
+generating a new key; reusing a key with different terms conflicts.
+
+The first payment is due at `firstDueAt`, not one period later. Recurring dates
+keep the `firstDueAt` UTC anchor—monthly schedules clamp short months and
+restore the original day in later months—and `endAt` is exclusive. Omit
+`spendingWindowSlots` for `'oneTime'`. UTC cadence dates and on-chain slot
+allowance resets are independent; choose `approvedSpendingWindowSlots`
+separately and leave time to finalize the grant before `firstDueAt`.
+
+### Grant the schedule role
+
+Prepare an owner-approved `wallet.roles.add` transaction on the schedule's
+network with `requiredRoleActions`, then read the assigned `roleId`.
+
+<CodeGroup>
+
+```typescript TypeScript
+import type { PreparedTransaction } from '@swig-wallet/developer-sdk';
+
+// Application-owned: collects all required signatures (including feePayer), submits, and waits for finality.
+declare function signSubmitAndFinalize(
+  prepared: PreparedTransaction,
+): Promise<string>;
+
+const wallet = swig.wallets.use(swigConfigAddress, {
+  network: schedule.terms.network,
+  requesterAuthority: {
+    ed25519: { publicKey: ownerPublicKey },
+  },
+});
+
+const prepared = await wallet.roles.add({
+  feePayer,
+  authority: {
+    ed25519: { publicKey: schedule.executorPublicKey },
+  },
+  actions: requiredRoleActions,
+});
+
+const grantTransactionSignature = await signSubmitAndFinalize(prepared);
+
+const { roles } = await wallet.listRoles();
+const grantedRole = roles.find(
+  (role) =>
+    role.authorityType === 1 &&
+    role.authorityValue === schedule.executorPublicKey,
+);
+if (!grantedRole) {
+  throw new Error('Role not indexed yet; retry wallet.listRoles() without re-granting');
+}
+const roleId = grantedRole.roleId;
+```
+
+</CodeGroup>
+
+Pass `requiredRoleActions` unchanged—broadening permissions fails activation.
+`wallet.roles.add` returns a `PreparedTransaction`, not a signature or role ID.
+`wallet.listRoles()` is an indexed read that may lag grant finality; match
+`authorityType === 1` (direct Ed25519) and `schedule.executorPublicKey`,
+retrying the read without sending another grant, or supply the verified `roleId`
+recorded from your finalized grant.
+
+### Activate the schedule
+
+Verify the finalized on-chain grant and transition the schedule to `active`.
+
+<CodeGroup>
+
+```typescript TypeScript
+const activeSchedule = await swig.paymentSchedules.activate({
+  scheduleId: schedule.id,
+  roleId,
+  grantTransactionSignature,
+});
+```
+
+</CodeGroup>
+
+Activation validates the finalized grant transaction and exact role permissions.
+Continue with [Manage schedules](/developer-sdk/manage-scheduled-payments) to
+inspect dates, list payments, cancel, or resume paused recurring schedules.
+
+## Flow
+
+```text
+Create schedule
+  └─ Owner grants role
+      └─ Finalize grant
+          └─ Find role ID
+              └─ Activate
+```
+
+## Input
+
+| Operation | Parameter | Meaning |
+| :--- | :--- | :--- |
+| `create` | `idempotencyKey` | Required `string` (1–128 bytes); same key and terms returns the original schedule. |
+| `create` | `network` | Optional `'mainnet' \| 'devnet'`; defaults to client network. |
+| `create` | `swigConfigAddress` | Required `string`; finalized V2 Swig wallet config public key. |
+| `create` | `asset` | Required `{ kind: 'nativeSol' }` or `{ kind: 'token', mint: string }` (plain SPL / Token-2022 without extensions). |
+| `create` | `recipientOwner` | Required `string`; recipient owner public key. |
+| `create` | `amountBaseUnits` | Required `bigint` (> `0n`); exact lamports or token base units. |
+| `create` | `cadence` | Required `'oneTime' \| 'daily' \| 'weekly' \| 'monthly'`. |
+| `create` | `spendingWindowSlots` | `bigint` (> `0n`); required for recurring cadences, omitted for `'oneTime'`. |
+| `create` | `firstDueAt`, `endAt` | `firstDueAt` required future RFC 3339; `endAt` optional exclusive RFC 3339 after `firstDueAt`. |
+| `wallet.roles.add` | `network`, `feePayer`, `authority`, `actions` | Set `network: schedule.terms.network` on the wallet handle; grant direct Ed25519 `schedule.executorPublicKey` exact `requiredRoleActions`. |
+| `activate` | `scheduleId`, `roleId`, `grantTransactionSignature` | Required schedule UUID, assigned `number` (`0`–`4294967295`), and finalized grant signature. |
+
+## Output
+
+`create` returns `{ schedule, requiredRoleActions }`; `activate` returns
+`PaymentSchedule`.
+
+| Field | Type | Meaning |
+| :--- | :--- | :--- |
+| `id` | `string` | Schedule UUID. |
+| `terms` | `PaymentScheduleTerms` | Confirmed request terms (`network`, `swigConfigAddress`, `asset`, `recipientOwner`, `amountBaseUnits`, `cadence`, `firstDueAt`, optional `endAt`, recurring `spendingWindowSlots`). |
+| `walletAddress`, `destinationAddress` | `string` | Swig wallet address and derived destination (recipient owner for SOL or token account). |
+| `executorPublicKey` | `string` | Dedicated Ed25519 public key authorized in `wallet.roles.add`. |
+| `roleId` | `number \| undefined` | Assigned role ID after activation. |
+| `status` | `PaymentScheduleStatus` | `'pendingAuthorization'`, `'active'`, `'paused'`, `'canceled'`, or `'completed'`. |
+| `nextDueAt` | `string \| undefined` | Next scheduled UTC due timestamp when present; may remain set while `paused` and does not guarantee execution. |
+| `pauseReason`, `cancellationReason` | `PaymentFailureReason \| undefined`, `PaymentCancellationReason \| undefined` | Pause cause (`'insufficientFunds'`, `'spendingLimit'`, `'sponsorUnavailable'`, or `'unsupportedAsset'`) or cancellation cause (`'requested'`, `'permissionRevoked'`, or `'permissionChanged'`). |
+
+## Errors
+
+| Error | Meaning |
+| :--- | :--- |
+| Invalid schedule terms | Invalid key/address/timestamp, non-positive `amountBaseUnits`, past `firstDueAt`, `endAt` not after `firstDueAt`, or mismatched `spendingWindowSlots` for cadence. |
+| Idempotency key conflict | `idempotencyKey` already exists with different schedule terms. |
+| Default paymaster not configured | No organization-wide default paymaster is selected. |
+| Unsupported wallet or asset | Missing or non-V2 wallet config, or missing/unsupported token mint on finalized chain state. |
+| Invalid schedule identifier | `scheduleId` is not a valid UUID. |
+| Schedule not found | Valid `scheduleId` does not exist in your organization. |
+| Invalid or unfinalized grant | `grantTransactionSignature` is malformed, not finalized, or does not match this schedule's grant. |
+| Role permission mismatch | On-chain role at `roleId` does not match `executorPublicKey`, exact `requiredRoleActions`, and full schedule amount. |
+| Schedule cannot be activated | Schedule is no longer `pendingAuthorization` (outside an exact matching retry). |
+| Uncertain transport response | Mutating calls never auto-replay. Retry `create` with the same `idempotencyKey` and identical terms; re-read state before retrying `activate`. |

@@ -1,0 +1,183 @@
+---
+title: "Manage schedules"
+sidebarTitle: "Manage schedules"
+description: "Read schedules, payment history, and network counts, cancel schedules, and resume paused recurring schedules."
+---
+
+## Introduction
+
+Inspect schedule state, upcoming due dates, recorded payments, and network-wide
+counts, or cancel and resume schedules as wallet conditions change. Supported in
+the TypeScript SDK (0.21.0 and later) with your server-side developer API key;
+Python and Rust do not include these methods.
+
+Paid history reflects finalized, verified transfers (`status: 'paid'`); an
+`inFlight` status or `transactionSignature` alone does not mean a transfer
+settled. A `completed` schedule means no due dates remain and all recorded
+payments have resolved, not that every payment succeeded. Collection reads are
+limit-only (default `25`, max `100`) with no cursor or offset pagination.
+
+## SDK examples
+
+Use the server client from [Client setup](/developer-sdk/integration-paths). To
+create and activate a schedule first, see
+[Scheduled payment](/developer-sdk/scheduled-payments).
+
+### Get or list schedules
+
+Fetch one schedule with its upcoming UTC due dates, or list schedules on a
+network filtered by status.
+
+<CodeGroup>
+
+```typescript TypeScript
+const { schedule, upcomingDueDates } = await swig.paymentSchedules.get({
+  scheduleId,
+  upcomingLimit: 10,
+});
+
+const { schedules } = await swig.paymentSchedules.list({
+  network: 'mainnet',
+  filters: [{ status: 'active' }],
+  limit: 25,
+});
+```
+
+</CodeGroup>
+
+`upcomingDueDates` returns proposed dates while `pendingAuthorization` and is
+empty while `paused`, `canceled`, or `completed`.
+
+### List payments and network summary
+
+Query payment occurrences using separate single-field filters, or read
+organization- and network-scoped counts.
+
+<CodeGroup>
+
+```typescript TypeScript
+const { payments } = await swig.paymentSchedules.payments({
+  network: 'mainnet',
+  filters: [{ scheduleId }, { status: 'paid' }],
+  limit: 25,
+});
+
+const summary = await swig.paymentSchedules.summary({
+  network: 'mainnet',
+});
+```
+
+</CodeGroup>
+
+Pass `scheduleId` and `status` as separate single-field objects in `filters`,
+with at most one of each. `summary` returns `bigint` counts (`activeSchedules`,
+`pendingDuePayments`, `paidPayments`, `failedPayments`) and `asOf`.
+
+### Cancel a schedule
+
+Stop future submissions and check whether an already-authorized payment still
+needs monitoring.
+
+<CodeGroup>
+
+```typescript TypeScript
+const { schedule, inFlightPaymentId } = await swig.paymentSchedules.cancel({
+  scheduleId,
+});
+
+if (inFlightPaymentId) {
+  // Monitor via swig.paymentSchedules.payments until resolved.
+}
+```
+
+</CodeGroup>
+
+Cancellation stops future submissions and does not refund past transfers; if
+`inFlightPaymentId` is present, that already-authorized payment may still settle
+on-chain. Revoking or incompatibly changing the schedule's on-chain role also
+cancels the schedule once observed (`permissionRevoked` or `permissionChanged`).
+
+### Resume a paused recurring schedule
+
+Explicitly resume a paused recurring schedule after restoring wallet balance,
+spending allowance, or paymaster availability.
+
+<CodeGroup>
+
+```typescript TypeScript
+const resumed = await swig.paymentSchedules.resume({
+  scheduleId,
+});
+```
+
+</CodeGroup>
+
+There is no public pause method; any active schedule pauses on insufficient
+funds, spending-limit exhaustion, sponsor unavailability, or an unsupported
+asset. Only paused recurring schedules can resume: `resume` rechecks the
+on-chain role and funding, then advances to the next future UTC cadence date
+without catching up missed dates. A failed or paused one-time schedule cannot
+resume—create a new schedule in
+[Scheduled payment](/developer-sdk/scheduled-payments).
+
+## Flow
+
+```text
+Active schedule
+  ├─ Paused
+  │   └─ Recurring: resume
+  ├─ Canceled
+  │   └─ Monitor in-flight
+  └─ All dates resolved
+      └─ Completed
+```
+
+## Input
+
+| Operation | Parameter | Meaning |
+| :--- | :--- | :--- |
+| `get`, `cancel`, `resume` | `scheduleId` | Required schedule UUID. |
+| `get` | `upcomingLimit` | Optional `number`; omitted or `0` uses default `10`, max `100`. |
+| `list`, `payments`, `summary` | `network` | Optional `'mainnet' \| 'devnet'`; defaults to client network. |
+| `list`, `payments` | `limit` | Optional `number`; omitted or `0` uses default `25`, max `100` (limit-only, no cursor or offset). |
+| `list` | `filters` | Optional single-item array `[{ status }]` (`PaymentScheduleStatus`). |
+| `payments` | `filters` | Optional single-field items `{ scheduleId }` and/or `{ status }` (`ScheduledPaymentStatus`), at most one each. |
+
+## Output
+
+`PaymentSchedule` fields are listed in
+[Scheduled payment](/developer-sdk/scheduled-payments#output).
+
+| Operation | Fields | Meaning |
+| :--- | :--- | :--- |
+| `get` | `schedule`, `upcomingDueDates` | `PaymentSchedule` and up to `upcomingLimit` RFC 3339 timestamps. |
+| `list` | `schedules` | `PaymentSchedule[]`. |
+| `payments` | `payments` | `ScheduledPayment[]`. |
+| `summary` | `activeSchedules`, `pendingDuePayments`, `paidPayments`, `failedPayments`, `asOf` | Organization- and network-scoped `bigint` counts and RFC 3339 timestamp. |
+| `cancel` | `schedule`, `inFlightPaymentId` | Current `PaymentSchedule` (an already `completed` schedule stays `completed`) and optional in-flight payment UUID. |
+| `resume` | `PaymentSchedule` | Active recurring schedule with updated `nextDueAt`. |
+
+Each `ScheduledPayment` item includes:
+
+| Field | Type | Meaning |
+| :--- | :--- | :--- |
+| `id`, `scheduleId` | `string` | Payment UUID and parent schedule UUID. |
+| `dueAt` | `string` | Scheduled UTC due timestamp (RFC 3339). |
+| `status` | `ScheduledPaymentStatus` | `'due'`, `'preparing'`, `'inFlight'`, `'paid'`, `'failed'`, or `'canceled'`; only `'paid'` means finalized and verified. |
+| `failureReason` | `PaymentFailureReason \| undefined` | `'insufficientFunds'`, `'spendingLimit'`, `'sponsorUnavailable'`, `'transactionRejected'`, `'transactionExpired'`, or `'unsupportedAsset'`. |
+| `transactionSignature` | `string \| undefined` | Authorized transaction signature; presence alone proves neither broadcast nor payment. |
+| `finalizedSlot` | `bigint \| undefined` | Recorded finalized transaction slot (may appear on finalized paid or failed transactions). |
+| `feePayerAddress` | `string \| undefined` | Sponsoring paymaster public key. |
+
+## Errors
+
+| Error | Meaning |
+| :--- | :--- |
+| Invalid schedule identifier | `scheduleId` is not a valid UUID. |
+| Schedule not found | Valid `scheduleId` does not exist in your organization. |
+| Invalid filter or limit | Multi-key or duplicate filter item, invalid status/UUID filter, or `limit` / `upcomingLimit` above `100` or invalid. |
+| Cannot resume schedule | Only `paused` recurring schedules can resume; create a new schedule if a one-time schedule failed. |
+| Role revoked or changed | On-chain check during execution or `resume` found the role missing or altered, canceling the schedule (`permissionRevoked` or `permissionChanged`). |
+| Funding or allowance unavailable | Wallet balance, spending allowance, or default paymaster funding is unavailable during `resume`. |
+| No future due date remains | Resuming would fall at or after `endAt`. |
+| Uncertain transport response | `cancel` and `resume` do not auto-replay; re-read state with `get` and `payments` before retrying manually. |
