@@ -112,18 +112,20 @@ const resumed = await swig.paymentSchedules.resume({
 
 </CodeGroup>
 
-There is no public pause method; recurring schedules pause when wallet funding,
-spending allowance, or sponsor availability blocks execution. `resume` rechecks
-the on-chain role and funding, then advances to the next future UTC cadence date
-without charging missed dates. Failed one-time schedules cannot resume—create a
-new schedule in [Scheduled payment](/developer-sdk/scheduled-payments).
+There is no public pause method; any active schedule pauses on insufficient
+funds, spending-limit exhaustion, sponsor unavailability, or an unsupported
+asset. Only paused recurring schedules can resume: `resume` rechecks the
+on-chain role and funding, then advances to the next future UTC cadence date
+without catching up missed dates. A failed or paused one-time schedule cannot
+resume—create a new schedule in
+[Scheduled payment](/developer-sdk/scheduled-payments).
 
 ## Flow
 
 ```text
 Active schedule
-  ├─ Paused (recurring)
-  │   └─ Explicit resume
+  ├─ Paused
+  │   └─ Recurring: resume
   ├─ Canceled
   │   └─ Monitor in-flight
   └─ All dates resolved
@@ -163,7 +165,7 @@ Each `ScheduledPayment` item includes:
 | `dueAt` | `string` | Scheduled UTC due timestamp (RFC 3339). |
 | `status` | `ScheduledPaymentStatus` | `'due'`, `'preparing'`, `'inFlight'`, `'paid'`, `'failed'`, or `'canceled'`; only `'paid'` means finalized and verified. |
 | `failureReason` | `PaymentFailureReason \| undefined` | `'insufficientFunds'`, `'spendingLimit'`, `'sponsorUnavailable'`, `'transactionRejected'`, `'transactionExpired'`, or `'unsupportedAsset'`. |
-| `transactionSignature` | `string \| undefined` | Submitted Solana signature; presence alone does not mean `'paid'`. |
+| `transactionSignature` | `string \| undefined` | Authorized transaction signature; presence alone proves neither broadcast nor payment. |
 | `finalizedSlot` | `bigint \| undefined` | Recorded finalized transaction slot (may appear on finalized paid or failed transactions). |
 | `feePayerAddress` | `string \| undefined` | Sponsoring paymaster public key. |
 

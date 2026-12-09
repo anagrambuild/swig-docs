@@ -176,7 +176,7 @@ Create schedule
 | `roleId` | `number \| undefined` | Assigned role ID after activation. |
 | `status` | `PaymentScheduleStatus` | `'pendingAuthorization'`, `'active'`, `'paused'`, `'canceled'`, or `'completed'`. |
 | `nextDueAt` | `string \| undefined` | Next scheduled UTC due timestamp when present; may remain set while `paused` and does not guarantee execution. |
-| `pauseReason`, `cancellationReason` | `PaymentFailureReason \| undefined`, `PaymentCancellationReason \| undefined` | Cause of pause (funding, allowance, or sponsor unavailability) or cancellation (`'requested'`, `'permissionRevoked'`, `'permissionChanged'`). |
+| `pauseReason`, `cancellationReason` | `PaymentFailureReason \| undefined`, `PaymentCancellationReason \| undefined` | Pause cause (`'insufficientFunds'`, `'spendingLimit'`, `'sponsorUnavailable'`, or `'unsupportedAsset'`) or cancellation cause (`'requested'`, `'permissionRevoked'`, or `'permissionChanged'`). |
 
 ## Errors
 
