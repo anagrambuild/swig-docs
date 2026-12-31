@@ -4,3 +4,8 @@
   > div > div:has(svg) {
   display: none;
 }
+
+:is(#sidebar-content, #mobile-nav) a[aria-current="page"] {
+  background-color: #ffda4d;
+  color: #212027;
+}
