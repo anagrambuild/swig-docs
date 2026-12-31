@@ -3,9 +3,15 @@
   "theme": "almond",
   "name": "Swig",
   "colors": {
-    "primary": "#000",
-    "light": "#fff",
-    "dark": "#000"
+    "primary": "#795900",
+    "light": "#FFDA4D",
+    "dark": "#795900"
+  },
+  "background": {
+    "color": {
+      "light": "#FFFEFB",
+      "dark": "#212027"
+    }
   },
   "favicon": "/favicon.png",
   "navigation": {
